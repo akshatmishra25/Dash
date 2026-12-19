@@ -69,3 +69,18 @@ A. A day on Venus is longer than a year on Venus. Space is weird.
 ```
 
 After saving profiles, `get_match` with any profile doc returns the closest matches (cosine score + stored text) from the vector DB, excluding the querying user's own profile.
+
+For `update_profile`, pass the updated doc (keeping the same `user-id` in the frontmatter) with the original content preserved and any new questions/answers added:
+
+```md
+---
+user-id: uuid-111
+phone-number: 1234567890
+---
+
+Q. [11] A random fact I love is…
+A. A day on Venus is longer than a year on Venus. Space is weird.
+
+Q. [200] A new fact I learned…
+A. The Moon is tidally locked.
+```
