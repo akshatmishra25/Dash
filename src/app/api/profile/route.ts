@@ -4,7 +4,7 @@ import { unauthorizedIfBadApiKey } from "@/lib/api-key";
 export async function GET(request: Request) {
   const authFailure = unauthorizedIfBadApiKey(
     request,
-    "SUPABASE_SERVICE_ROLE_KEY",
+    "API_KEY_KEY",
   );
   if (authFailure) return authFailure;
 

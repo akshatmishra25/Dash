@@ -4,7 +4,7 @@ import { getMatches } from "@/lib/pinecone";
 export async function POST(request: Request) {
   const authFailure = unauthorizedIfBadApiKey(
     request,
-    "PINECONE_API_KEY",
+    "API_KEY_KEY",
   );
   if (authFailure) return authFailure;
 

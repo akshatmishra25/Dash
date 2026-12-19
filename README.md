@@ -98,18 +98,18 @@ Browser-based voice calls with Mira are powered by [`@bolna/web-call`](https://w
 
 ### HTTP API equivalents
 
-Each MCP tool also has a plain HTTP route (POST with a JSON body). They require the `X-API-Key` header (set it to the matching key: `PINECONE_API_KEY` for the Pinecone-backed routes, `SUPABASE_SERVICE_ROLE_KEY` for `/api/profile`).
+Each MCP tool also has a plain HTTP route (POST with a JSON body). They require the `X-API-Key` header, set to the value of the `API_KEY_KEY` env var.
 
 - `POST /api/save_profile` with `{ "profile": "<profile doc>" }` — same as `save_profile`.
 - `POST /api/update_profile` with `{ "profile": "<profile doc>" }` — same as `update_profile`.
 - `POST /api/get_match` with `{ "profile": "<profile doc>" }` — same as `get_match`; returns `{ matches: [...] }`.
-- `GET /api/profile?phone_number=<number>` with the `X-API-Key: SUPABASE_SERVICE_ROLE_KEY` header — same as `read_profile`.
+- `GET /api/profile?phone_number=<number>` with the `X-API-Key: API_KEY_KEY` header — same as `read_profile`.
 
 Example for `/api/get_match`:
 
 ```bash
 curl -X POST http://localhost:3000/api/get_match \
   -H "Content-Type: application/json" \
-  -H "x-api-key: $PINECONE_API_KEY" \
+  -H "x-api-key: $API_KEY_KEY" \
   -d '{"profile":"---\nuser-id: uuid-999\nphone-number: 0000000000\n---\n\nQ. [5] What is love?\nA. Something."}'
 ```
