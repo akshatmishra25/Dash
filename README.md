@@ -39,7 +39,6 @@ The project exposes an MCP server (Streamable HTTP) at `/api/mcp` via `mcp-handl
 
 | Tool | Input | Description |
 | --- | --- | --- |
-| `roll_dice` | `{ sides: number }` | Roll an N-sided die (N ≥ 2). |
 | `save_profile` | `{ profile: string }` | Save a profile doc (YAML frontmatter with `user-id`, `phone-number`, then Q/A content) to the vector DB. The `user-id` from the frontmatter is used as the document `_id`. |
 | `get_match` | `{ profile: string }` | Run a cosine similarity search on the vector DB for the given profile, excluding the querying user's own profile (top 5). |
 

@@ -24,20 +24,6 @@ function getIndex() {
 
 const handler = createMcpHandler((server) => {
   server.registerTool(
-    "roll_dice",
-    {
-      description: "Roll an N-sided die",
-      inputSchema: z.object({ sides: z.number().int().min(2) }),
-    },
-    async ({ sides }) => {
-      const value = 1 + Math.floor(Math.random() * sides);
-      return {
-        content: [{ type: "text", text: `You rolled a ${value}!` }],
-      };
-    },
-  );
-
-  server.registerTool(
     "save_profile",
     {
       description:
@@ -121,14 +107,14 @@ const verifyToken = async (
 
   return {
     token: bearerToken,
-    scopes: ["read:dice", "profiles:read", "profiles:write"],
+    scopes: ["profiles:read", "profiles:write"],
     clientId: "shared-token-client",
   };
 };
 
 const authHandler = withMcpAuth(handler, verifyToken, {
   required: true,
-  requiredScopes: ["read:dice", "profiles:read", "profiles:write"],
+  requiredScopes: ["profiles:read", "profiles:write"],
   resourceMetadataPath: "/.well-known/oauth-protected-resource",
 });
 
