@@ -25,3 +25,46 @@ A. A day on Venus is longer than a year on Venus. Space is weird.
 Q. [166] I'm in my element when…
 A. When I'm having long conversations that somehow turn into 3 AM.
 ```
+
+## MCP server
+
+The project exposes an MCP server (Streamable HTTP) at `/api/mcp` via `mcp-handler`.
+
+### Setup
+
+- Index `dash-profiles` (cosine metric) with integrated embedding on the `chunk_text` field, using the OpenAI `text-embedding-3-small` model (dimension 512). The text field also serves full-text search.
+- Required env vars: `PINECONE_API_KEY` and `MCP_TOKEN` (the shared bearer token used for MCP authentication).
+
+### Tools
+
+| Tool | Input | Description |
+| --- | --- | --- |
+| `roll_dice` | `{ sides: number }` | Roll an N-sided die (N ≥ 2). |
+| `save_profile` | `{ profile: string }` | Save a profile doc (YAML frontmatter with `user-id`, `phone-number`, then Q/A content) to the vector DB. The `user-id` from the frontmatter is used as the document `_id`. |
+| `get_match` | `{ profile: string }` | Run a cosine similarity search on the vector DB for the given profile, excluding the querying user's own profile (top 5). |
+
+### How to test
+
+Start the dev server (`npm run dev`), then call the tools over Streamable HTTP, e.g.:
+
+```bash
+npx @modelcontextprotocol/inspector@latest --cli http://localhost:3000/api/mcp \
+  --transport http --method tools/call \
+  --tool-name save_profile \
+  --tool-arg 'profile=<profile doc as a string>' \
+  --header "Authorization: Bearer <MCP_TOKEN value>"
+```
+
+Example `save_profile` argument (profile doc with frontmatter):
+
+```md
+---
+user-id: uuid-111
+phone-number: 1234567890
+---
+
+Q. [11] A random fact I love is…
+A. A day on Venus is longer than a year on Venus. Space is weird.
+```
+
+After saving profiles, `get_match` with any profile doc returns the closest matches (cosine score + stored text) from the vector DB, excluding the querying user's own profile.
