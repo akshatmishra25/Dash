@@ -84,3 +84,14 @@ A. A day on Venus is longer than a year on Venus. Space is weird.
 Q. [200] A new fact I learned…
 A. The Moon is tidally locked.
 ```
+
+## Bolna AI Webcall
+
+Browser-based voice calls with Mira are powered by [`@bolna/web-call`](https://www.npmjs.com/package/@bolna/web-call) over WebRTC.
+
+### Setup
+
+- Set `BOLNA_API_KEY` (your private `bn-` key from Bolna Developers → API Keys) and `BOLNA_AGENT_ID` in `.env.local` (see `.env.sample`). Never expose `BOLNA_API_KEY` to the browser.
+- `GET /api/bolna-session` returns `{ configured: boolean }` so `/call` knows whether live calling is available.
+- `POST /api/bolna-session` securely proxies session minting to `https://api.bolna.ai/web-call/freeswitch-session` and forwards optional `user_data` (name, age, identity, seeking, interests, intent) from the sign-up profile.
+- When `BOLNA_API_KEY` / `BOLNA_AGENT_ID` are not set, `/call` stays in the simulated demo flow automatically.

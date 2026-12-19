@@ -38,11 +38,24 @@ import {
   type CallAnswers,
   type Profile,
 } from "@/lib/demo";
+import { useBolnaCall, describeBolnaError } from "@/lib/use-bolna-call";
 import { useHydrated } from "@/lib/use-hydrated";
 
-type Stage = "ringing" | "questions" | "matching" | "connected";
+type Stage = "ringing" | "live" | "questions" | "matching" | "connected";
 
 const MATCH_SEARCH_MS = 2600;
+
+function buildBolnaUserData(profile: Profile): Record<string, unknown> {
+  return {
+    name: firstName(profile.name),
+    full_name: profile.name,
+    age: profile.age,
+    identity: profile.identity,
+    seeking: profile.seeking,
+    interests: profile.interests.join(", "),
+    intent: profile.intent,
+  };
+}
 
 function readPeekStage(): Stage | null {
   const peek = new URLSearchParams(window.location.search).get("peek");
@@ -75,6 +88,7 @@ function CallBootScreen() {
 
 function CallExperience() {
   const router = useRouter();
+  const bolna = useBolnaCall();
   const [profile] = useState<Profile>(() => loadProfile());
   const [initial] = useState(() => {
     const peekStage = readPeekStage();
@@ -102,15 +116,25 @@ function CallExperience() {
   const toastTimeoutRef = useRef<number | null>(null);
   const questionHeadingRef = useRef<HTMLHeadingElement>(null);
   const lastFocusedQuestion = useRef<number | null>(null);
+  const transcriptEndRef = useRef<HTMLDivElement>(null);
 
-  // Call timer runs from the moment the call is answered.
+  const activeStartedAt = stage === "live" ? bolna.connectedAt : startedAt;
+
+  // Call timer runs from the moment the call is answered (or Bolna connects).
   useEffect(() => {
-    if (stage === "ringing" || startedAt === null) return;
+    if (stage === "ringing" || activeStartedAt === null) return;
     const id = window.setInterval(() => {
-      setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+      setElapsed(Math.max(0, Math.floor((Date.now() - activeStartedAt) / 1000)));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [stage, startedAt]);
+  }, [stage, activeStartedAt]);
+
+  // Keep the latest live transcript caption scrolled into view.
+  useEffect(() => {
+    if (stage === "live" && bolna.transcript.length > 0) {
+      transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [stage, bolna.transcript]);
 
   // Matching search: short deliberate wait, then reveal Mira's pick.
   useEffect(() => {
@@ -150,7 +174,7 @@ function CallExperience() {
     miraCaption = `${name}, meet Maya. Maya, this is ${name}. I’ll toss you a prompt — take it from here.`;
   }
 
-  function acceptCall() {
+  function startDemoCall() {
     setDeclined(false);
     setStartedAt(Date.now());
     setElapsed(0);
@@ -161,6 +185,54 @@ function CallExperience() {
     setSoundOn(true);
     setMatchFound(false);
     setStage("questions");
+  }
+
+  function startLiveCall() {
+    setDeclined(false);
+    setStartedAt(null);
+    setElapsed(0);
+    setStage("live");
+    // Invoked directly inside the click gesture so browser audio playback is allowed.
+    void bolna.startCall(buildBolnaUserData(profile));
+  }
+
+  function acceptCall() {
+    if (bolna.availability === "ready") {
+      startLiveCall();
+      return;
+    }
+    startDemoCall();
+  }
+
+  async function endLiveCall() {
+    const liveDuration = bolna.connectedAt !== null ? Math.floor((Date.now() - bolna.connectedAt) / 1000) : elapsed;
+    const duration = Math.max(elapsed, liveDuration);
+    await bolna.endCall();
+    saveRecap({
+      profile,
+      answers: resolveAnswers(answers),
+      durationSeconds: duration,
+      matchName: DEMO_MATCH.name,
+    });
+    router.push("/recap");
+  }
+
+  function saveAndOpenRecap() {
+    const liveDuration = bolna.connectedAt !== null ? Math.floor((Date.now() - bolna.connectedAt) / 1000) : elapsed;
+    const duration = Math.max(elapsed, liveDuration);
+    saveRecap({
+      profile,
+      answers: resolveAnswers(answers),
+      durationSeconds: duration,
+      matchName: DEMO_MATCH.name,
+    });
+    router.push("/recap");
+  }
+
+  function switchToDemoFromLive() {
+    void bolna.endCall();
+    bolna.resetCall();
+    startDemoCall();
   }
 
   function declineCall() {
@@ -236,7 +308,9 @@ function CallExperience() {
               <span className={`h-2 w-2 rounded-full ${declined ? "bg-ink/35" : "animate-pulse-dot bg-berry"}`} />
               {declined ? "Call missed" : "Incoming webcall"}
             </span>
-            <span className="pill pill-ink">Demo</span>
+            <span className={bolna.availability === "ready" ? "pill bg-mint text-ink" : "pill pill-ink"}>
+              {bolna.availability === "ready" ? "Live voice" : "Demo"}
+            </span>
           </div>
         </header>
 
@@ -358,11 +432,265 @@ function CallExperience() {
                     Sound on? You’ll also see everything Mira says as captions.
                   </p>
                   <p className="mt-1.5 text-center text-[10px] font-bold uppercase tracking-[0.14em] text-cream/65">
-                    Demo call · simulated · no real audio
+                    {bolna.availability === "ready"
+                      ? "Live webcall · microphone required"
+                      : "Demo call · simulated · no real audio"}
                   </p>
+                  {bolna.availability === "ready" && (
+                    <p className="mt-3 text-center">
+                      <button
+                        type="button"
+                        onClick={startDemoCall}
+                        className="text-link text-link-light text-xs"
+                      >
+                        Try the demo flow instead
+                      </button>
+                    </p>
+                  )}
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Stage 1b — Live Bolna AI voice call                                 */
+  /* ------------------------------------------------------------------ */
+  if (stage === "live") {
+    const isConnecting = bolna.state === "idle" || bolna.state === "connecting" || bolna.state === "ringing";
+    const isActive = bolna.state === "active";
+    const isRemoteEnded = bolna.state === "ended" && bolna.endReason === "remote-hangup" && !bolna.error;
+    const statusLabel = bolna.error
+      ? "Call issue"
+      : isRemoteEnded
+        ? "Call ended"
+        : bolna.state === "active"
+          ? "Live with Mira"
+          : bolna.state === "ringing"
+            ? "Ringing Mira…"
+            : "Connecting…";
+    const pulseScale = 1 + Math.min(0.18, bolna.volumeLevel * 0.22);
+
+    return (
+      <main className="on-dark relative min-h-dvh overflow-hidden bg-teal-deep pb-36 text-cream sm:pb-32 lg:pb-28">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          <div className="absolute -right-28 -top-28 h-[26rem] w-[26rem] rounded-full bg-teal/40" />
+          <div className="absolute -left-32 bottom-[-8rem] h-[24rem] w-[24rem] rounded-full bg-teal-mid/55" />
+          <div className="confetti-field-light absolute right-[8%] top-[20%] hidden h-32 w-32 rounded-[2rem] opacity-50 lg:block" />
+        </div>
+
+        <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-5 py-5 sm:px-8">
+          <Logo tone="light" href="/" />
+          <div className="flex items-center gap-2">
+            <span className="pill pill-ghost-light">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  bolna.error
+                    ? "bg-coral"
+                    : isActive
+                      ? "animate-pulse-dot bg-mint"
+                      : isRemoteEnded
+                        ? "bg-cream/55"
+                        : "animate-pulse-dot bg-butter"
+                }`}
+              />
+              {statusLabel}
+            </span>
+            {isActive && (
+              <span className="pill pill-ghost-light tabular-nums">
+                <ClockIcon size={13} />
+                {formatDuration(elapsed)}
+              </span>
+            )}
+          </div>
+        </header>
+
+        <div className="relative z-10 mx-auto grid w-full max-w-6xl gap-4 px-5 pb-4 pt-1 sm:px-8 lg:grid-cols-[0.86fr_1.14fr] lg:gap-6">
+          {/* Mira live voice stage */}
+          <aside
+            aria-label="Mira live voice call"
+            className="on-dark relative overflow-hidden rounded-[2.25rem] bg-teal-mid p-6 text-center shadow-deep ring-1 ring-cream/10 sm:rounded-[2.5rem] sm:p-8 lg:sticky lg:top-6 lg:self-start"
+          >
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+              <div className="absolute -right-20 -top-20 h-56 w-56 rounded-full bg-teal/50" />
+              <div className="absolute -bottom-24 -left-20 h-56 w-56 rounded-full bg-teal-deep/50" />
+            </div>
+
+            <div className="relative z-10">
+              <div className="relative mx-auto my-4 grid h-36 w-36 place-items-center sm:my-6 sm:h-44 sm:w-44">
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-2 rounded-full bg-butter/20 transition-transform duration-100"
+                  style={{ transform: `scale(${pulseScale})` }}
+                />
+                {isConnecting && !bolna.error && (
+                  <span className="ring-pulse absolute inset-0 rounded-full border-2 border-cream/30" />
+                )}
+                <Avatar kind="mira" size={116} className="relative shadow-deep ring-4 ring-cream/20" />
+                <span className="absolute bottom-3 right-3 grid h-9 w-9 place-items-center rounded-full bg-butter text-ink shadow-soft">
+                  {isActive ? <SoundWave bars={3} className="text-ink" /> : <SparkleIcon size={15} />}
+                </span>
+              </div>
+
+              <h1 className="font-display text-[2rem] font-black leading-none tracking-[-0.02em] text-cream">
+                Mira
+              </h1>
+              <p className="mt-2 text-sm font-semibold text-cream/75">
+                {bolna.error
+                  ? "Hit a snag connecting your call"
+                  : isRemoteEnded
+                    ? "Wrapped up your call"
+                    : isActive
+                      ? "Your wingwoman · listening live"
+                      : "Connecting your browser microphone…"}
+              </p>
+
+              <div className="mt-5 flex items-center justify-center gap-2">
+                <span className="pill pill-ghost-light text-[11px]">
+                  <MicIcon size={13} />
+                  {bolna.muted ? "Mic muted" : "Mic active"}
+                </span>
+                {bolna.runId && (
+                  <span className="pill pill-ghost-light text-[11px] tabular-nums">
+                    ID {bolna.runId.slice(0, 8)}
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-4 text-[11px] font-semibold text-cream/65">
+                {isActive
+                  ? "Speak naturally — live captions appear beside you."
+                  : "Audio stays in your browser over encrypted WebRTC."}
+              </p>
+            </div>
+          </aside>
+
+          {/* Live transcript / error / ended card */}
+          <section
+            aria-label="Call transcript and status"
+            className="flex min-h-[26rem] flex-col rounded-[2.25rem] bg-paper p-5 text-ink shadow-candy sm:rounded-[2.5rem] sm:p-8"
+          >
+            {bolna.error ? (
+              <div className="my-auto py-4">
+                <span className="pill bg-blush-soft text-danger">
+                  <PhoneOffIcon size={13} />
+                  Connection issue
+                </span>
+                <h2 className="mt-4 font-display text-[clamp(1.8rem,3.4vw,2.4rem)] font-black leading-[1.02] tracking-[-0.03em] text-ink">
+                  Couldn’t connect the call.
+                </h2>
+                <p className="mt-3 max-w-[46ch] text-[0.98rem] font-semibold leading-relaxed text-ink/75">
+                  {describeBolnaError(bolna.error)}
+                </p>
+                <div className="mt-7 flex flex-wrap gap-3">
+                  <button type="button" onClick={startLiveCall} className="btn btn-ink btn-lg">
+                    <RefreshIcon size={18} />
+                    Try again
+                  </button>
+                  <button type="button" onClick={switchToDemoFromLive} className="btn btn-line btn-lg">
+                    Continue in demo mode
+                  </button>
+                </div>
+              </div>
+            ) : isRemoteEnded ? (
+              <div className="my-auto py-4">
+                <span className="pill bg-mint text-ink">
+                  <CheckIcon size={13} />
+                  Call complete
+                </span>
+                <h2 className="mt-4 font-display text-[clamp(1.8rem,3.4vw,2.4rem)] font-black leading-[1.02] tracking-[-0.03em] text-ink">
+                  Good chat, {name === "friend" ? "you" : name}.
+                </h2>
+                <p className="mt-3 max-w-[46ch] text-[0.98rem] font-semibold leading-relaxed text-ink/75">
+                  Mira ended the call. Check out your recap or ring her again whenever you’re ready.
+                </p>
+                <div className="mt-7 flex flex-wrap gap-3">
+                  <button type="button" onClick={saveAndOpenRecap} className="btn btn-ink btn-lg">
+                    See your recap
+                    <ArrowRightIcon size={18} />
+                  </button>
+                  <button type="button" onClick={startLiveCall} className="btn btn-line btn-lg">
+                    <PhoneIcon size={18} />
+                    Call Mira again
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="font-display text-[1.45rem] font-black leading-none tracking-[-0.02em] text-ink">
+                    Live captions
+                  </h2>
+                  <span className="pill bg-cream text-ink">
+                    <WaveIcon size={13} className="text-berry" />
+                    {isActive ? "Listening" : "Starting"}
+                  </span>
+                </div>
+
+                <div
+                  aria-live="polite"
+                  className="mt-5 flex max-h-[26rem] flex-1 flex-col gap-3 overflow-y-auto pr-1"
+                >
+                  {bolna.transcript.length === 0 ? (
+                    <div className="my-auto rounded-[1.75rem] bg-cream px-5 py-8 text-center">
+                      <p className="font-display text-lg font-extrabold text-ink">
+                        {isActive ? "Say hi — Mira is listening." : "Warming up your call with Mira…"}
+                      </p>
+                      <p className="mt-2 text-sm font-semibold text-ink/65">
+                        {isActive
+                          ? "Both sides of the conversation will appear right here as you talk."
+                          : "Allow microphone access if your browser asks."}
+                      </p>
+                    </div>
+                  ) : (
+                    bolna.transcript.map((line) => (
+                      <div
+                        key={line.id}
+                        className={`max-w-[88%] rounded-[1.4rem] px-4 py-3 text-[0.95rem] font-semibold leading-snug ${
+                          line.role === "assistant"
+                            ? "self-start rounded-tl-md bg-teal-deep text-cream"
+                            : "self-end rounded-tr-md bg-butter text-ink"
+                        } ${line.interim ? "opacity-80" : ""}`}
+                      >
+                        <p
+                          className={`text-[10px] font-bold uppercase tracking-[0.12em] ${
+                            line.role === "assistant" ? "text-cream/65" : "text-ink/60"
+                          }`}
+                        >
+                          {line.role === "assistant" ? "Mira" : "You"}
+                        </p>
+                        <p className="mt-1">{line.text}</p>
+                      </div>
+                    ))
+                  )}
+                  <div ref={transcriptEndRef} />
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+
+        {/* Floating live call controls */}
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-4 sm:pb-6">
+          <div className="pointer-events-auto mx-auto flex w-fit max-w-full items-center gap-1.5 rounded-full bg-paper p-2 text-ink shadow-lift ring-1 ring-ink/5 sm:gap-2 sm:p-2.5">
+            <button
+              type="button"
+              aria-pressed={bolna.muted}
+              disabled={!isActive}
+              onClick={bolna.toggleMute}
+              className="inline-flex min-h-11 items-center gap-2 rounded-full px-3.5 font-display text-sm font-bold text-ink transition-colors hover:bg-cream disabled:opacity-45 sm:px-4"
+            >
+              {bolna.muted ? <MicOffIcon size={18} /> : <MicIcon size={18} />}
+              {bolna.muted ? "Unmute" : "Mute"}
+            </button>
+            <span className="h-6 w-px bg-ink/10" aria-hidden="true" />
+            <button type="button" onClick={endLiveCall} className="btn btn-danger btn-sm min-h-11 px-4 sm:px-5">
+              <PhoneOffIcon size={16} />
+              End call
+            </button>
           </div>
         </div>
       </main>
