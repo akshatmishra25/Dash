@@ -23,6 +23,21 @@ function getIndex() {
   return pc.index({ name: INDEX_NAME });
 }
 
+// Upsert the profile doc into the vector DB, keyed by its user-id.
+async function upsertProfileDoc(profile: string): Promise<string> {
+  const userId = extractUserId(profile);
+  if (!userId) {
+    throw new Error(
+      "profile must contain a user-id in its YAML frontmatter",
+    );
+  }
+  const index = getIndex();
+  await index.documents.upsert({
+    documents: [{ _id: userId, chunk_text: profile }],
+  });
+  return userId;
+}
+
 const handler = createMcpHandler((server) => {
   server.registerTool(
     "save_profile",
@@ -32,19 +47,27 @@ const handler = createMcpHandler((server) => {
       inputSchema: z.object({ profile: z.string() }),
     },
     async ({ profile }) => {
-      const userId = extractUserId(profile);
-      if (!userId) {
-        throw new Error(
-          "profile must contain a user-id in its YAML frontmatter",
-        );
-      }
-      const index = getIndex();
-      await index.documents.upsert({
-        documents: [{ _id: userId, chunk_text: profile }],
-      });
+      const userId = await upsertProfileDoc(profile);
       return {
         content: [
           { type: "text", text: `Profile ${userId} saved to ${INDEX_NAME}.` },
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "update_profile",
+    {
+      description:
+        "Update the profile stored in the DB for the given user-id. The profile doc should preserve the original and add new things to create the updated document",
+      inputSchema: z.object({ profile: z.string() }),
+    },
+    async ({ profile }) => {
+      const userId = await upsertProfileDoc(profile);
+      return {
+        content: [
+          { type: "text", text: `Profile ${userId} updated in ${INDEX_NAME}.` },
         ],
       };
     },
