@@ -3,6 +3,7 @@ import type { AuthInfo } from "@modelcontextprotocol/server";
 import { Pinecone } from "@pinecone-database/pinecone";
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
 
 const INDEX_NAME = "dash-profiles";
 
@@ -82,6 +83,33 @@ const handler = createMcpHandler((server) => {
             text: JSON.stringify({ query: profile, matches }),
           },
         ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "read_profile",
+    {
+      description: "Get the profile for the given phone number",
+      inputSchema: z.object({ phone_number: z.number() }),
+    },
+    async ({ phone_number }) => {
+      const supabase = await createClient();
+      const { data, error } = await supabase
+        .from("profiles")
+        .select()
+        .eq("phone_number", phone_number)
+        .maybeSingle();
+      if (error) {
+        throw new Error(error.message);
+      }
+      if (!data) {
+        return {
+          content: [{ type: "text", text: "Profile not found." }],
+        };
+      }
+      return {
+        content: [{ type: "text", text: JSON.stringify(data) }],
       };
     },
   );
