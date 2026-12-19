@@ -1,10 +1,12 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { unauthorizedIfBadApiKey } from "@/lib/api-key";
 
 export async function GET(request: Request) {
-  const apiKey = request.headers.get("x-api-key");
-  if (!apiKey || apiKey !== process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return new Response("Unauthorized", { status: 401 });
-  }
+  const authFailure = unauthorizedIfBadApiKey(
+    request,
+    "SUPABASE_SERVICE_ROLE_KEY",
+  );
+  if (authFailure) return authFailure;
 
   const url = new URL(request.url);
   const phoneNumber = url.searchParams.get("phone_number");

@@ -1,42 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 import type { AuthInfo } from "@modelcontextprotocol/server";
-import { Pinecone } from "@pinecone-database/pinecone";
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-
-const INDEX_NAME = "dash-profiles";
-
-// Profile docs have YAML frontmatter with a user-id; that id keys the
-// stored document in the vector DB.
-function extractUserId(profile: string): string | null {
-  const match = profile.match(/^user-id:\s*(\S+)\s*$/m);
-  return match ? match[1] : null;
-}
-
-function getIndex() {
-  const apiKey = process.env.PINECONE_API_KEY;
-  if (!apiKey) {
-    throw new Error("PINECONE_API_KEY is not set");
-  }
-  const pc = new Pinecone({ apiKey });
-  return pc.index({ name: INDEX_NAME });
-}
-
-// Upsert the profile doc into the vector DB, keyed by its user-id.
-async function upsertProfileDoc(profile: string): Promise<string> {
-  const userId = extractUserId(profile);
-  if (!userId) {
-    throw new Error(
-      "profile must contain a user-id in its YAML frontmatter",
-    );
-  }
-  const index = getIndex();
-  await index.documents.upsert({
-    documents: [{ _id: userId, chunk_text: profile }],
-  });
-  return userId;
-}
+import {
+  INDEX_NAME,
+  getMatches,
+  upsertProfileDoc,
+} from "@/lib/pinecone";
 
 const handler = createMcpHandler((server) => {
   server.registerTool(
@@ -81,24 +52,7 @@ const handler = createMcpHandler((server) => {
       inputSchema: z.object({ profile: z.string() }),
     },
     async ({ profile }) => {
-      const selfId = extractUserId(profile);
-      const index = getIndex();
-      const result = await index.documents.search({
-        scoreBy: [
-          { type: "embed", field: "chunk_text", query: profile },
-        ],
-        topK: 6,
-        includeFields: ["chunk_text"],
-      });
-      // Exclude the querying user's own profile, keep at most 5 matches.
-      const matches = result.matches
-        .filter((m) => m._id !== selfId)
-        .slice(0, 5)
-        .map((m) => ({
-          id: m._id,
-          score: m._score,
-          chunk_text: m.chunk_text,
-        }));
+      const matches = await getMatches(profile);
       return {
         content: [
           {
@@ -132,7 +86,8 @@ const handler = createMcpHandler((server) => {
         };
       }
       return {
-        content: [{ type: "text", text: JSON.stringify(data) }],
+        content: [
+          { type: "text", text: JSON.stringify(data) }],
       };
     },
   );
