@@ -95,6 +95,7 @@ Browser-based voice calls with Mira are powered by [`@bolna/web-call`](https://w
 - `GET /api/bolna-session` returns `{ configured: boolean }` so `/call` knows whether live calling is available.
 - `POST /api/bolna-session` securely proxies session minting to `https://api.bolna.ai/web-call/freeswitch-session` and forwards optional `user_data` (name, age, identity, seeking, interests, intent) from the sign-up profile.
 - When `BOLNA_API_KEY` / `BOLNA_AGENT_ID` are not set, `/call` stays in the simulated demo flow automatically.
+- For **Call 1 tool calling & system prompt setup** (saving profiles to Supabase + Pinecone via `/api/tools/*`), see [docs/bolna-call-1.md](docs/bolna-call-1.md).
 
 ### HTTP API equivalents
 
