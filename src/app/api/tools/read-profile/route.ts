@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  cleanTemplateString,
   findProfileById,
   findProfileByPhone,
   isUuid,
@@ -9,6 +10,7 @@ import {
 
 const readProfileSchema = z.object({
   phone_number: z.union([z.string(), z.number()]).optional(),
+  phone: z.union([z.string(), z.number()]).optional(),
   user_id: z.string().optional(),
 });
 
@@ -32,13 +34,15 @@ export async function POST(request: Request) {
     );
   }
 
-  const { phone_number, user_id } = parsed.data;
-  const normalizedPhone = normalizePhoneNumber(phone_number);
+  const rawPhone = parsed.data.phone_number ?? parsed.data.phone;
+  const cleanedPhone = typeof rawPhone === "string" ? cleanTemplateString(rawPhone) : rawPhone;
+  const normalizedPhone = normalizePhoneNumber(cleanedPhone);
+  const cleanedUserId = cleanTemplateString(parsed.data.user_id);
 
   try {
     let row = null;
-    if (user_id && isUuid(user_id)) {
-      row = await findProfileById(user_id);
+    if (cleanedUserId && isUuid(cleanedUserId)) {
+      row = await findProfileById(cleanedUserId);
     }
     if (!row && normalizedPhone !== null) {
       row = await findProfileByPhone(normalizedPhone);

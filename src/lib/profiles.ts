@@ -54,6 +54,17 @@ export type SaveProfileInput = {
   summary?: string;
 };
 
+export function cleanTemplateString(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  const trimmed = String(value).trim();
+  if (!trimmed || /^%\([^)]+\)s$/.test(trimmed)) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === "null" || lower === "undefined" || lower === "none" || lower === "n/a") {
+    return undefined;
+  }
+  return trimmed;
+}
+
 export function isUuid(value: string): boolean {
   return UUID_REGEX.test(value.trim());
 }
