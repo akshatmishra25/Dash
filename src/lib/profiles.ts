@@ -277,28 +277,55 @@ export async function saveOrUpdateProfile(input: SaveProfileInput) {
   };
 }
 
+function safeEqualStrings(a: string, b: string): boolean {
+  const actual = Buffer.from(a);
+  const wanted = Buffer.from(b);
+  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
+}
+
 export function verifyBearerSecret(request: Request): boolean {
-  const expected =
-    process.env.BOLNA_TOOL_SECRET?.trim() ||
-    process.env.MCP_TOKEN?.trim() ||
-    process.env.API_KEY_KEY?.trim();
-  if (!expected) return false;
+  const configuredSecrets = [
+    process.env.BOLNA_TOOL_SECRET?.trim(),
+    process.env.MCP_TOKEN?.trim(),
+    process.env.API_KEY_KEY?.trim(),
+  ].filter((value): value is string => Boolean(value));
 
-  const authHeader = request.headers.get("authorization");
-  const headerSecret = request.headers.get("x-tool-secret") || request.headers.get("x-api-key");
-
-  let token = "";
-  if (authHeader?.toLowerCase().startsWith("bearer ")) {
-    token = authHeader.slice(7).trim();
-  } else if (headerSecret) {
-    token = headerSecret.trim();
+  if (configuredSecrets.length === 0) {
+    console.warn("[tools-auth] 401: no server tool secret env var is set");
+    return false;
   }
 
-  if (!token) return false;
+  const authHeader = request.headers.get("authorization")?.trim();
+  const headerSecret =
+    request.headers.get("x-tool-secret")?.trim() || request.headers.get("x-api-key")?.trim();
 
-  const actual = Buffer.from(token);
-  const wanted = Buffer.from(expected);
-  if (actual.length !== wanted.length) return false;
+  const candidates: string[] = [];
+  if (authHeader) {
+    if (authHeader.toLowerCase().startsWith("bearer ")) {
+      candidates.push(authHeader.slice(7).trim());
+    } else {
+      // Bolna custom_task `api_token` sometimes sends raw token without "Bearer " prefix.
+      candidates.push(authHeader);
+    }
+  }
+  if (headerSecret) {
+    candidates.push(headerSecret);
+  }
 
-  return timingSafeEqual(actual, wanted);
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    for (const secret of configuredSecrets) {
+      if (safeEqualStrings(candidate, secret)) {
+        return true;
+      }
+    }
+  }
+
+  console.warn("[tools-auth] 401: token missing or mismatched", {
+    hasAuthorization: Boolean(authHeader),
+    hasBearerPrefix: Boolean(authHeader?.toLowerCase().startsWith("bearer ")),
+    hasAltHeader: Boolean(headerSecret),
+    tokenLength: candidates[0]?.length ?? 0,
+  });
+  return false;
 }
