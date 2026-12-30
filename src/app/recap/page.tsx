@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { Avatar } from "@/components/avatars";
 import {
@@ -21,12 +21,14 @@ import {
   CALL_QUESTIONS,
   DEMO_MATCH,
   buildDefaultRecap,
+  fetchMe,
   firstName,
   formatDuration,
   getSharedReasons,
   loadRecap,
   resolveAnswers,
   type CallAnswers,
+  type MeResponse,
   type Recap,
 } from "@/lib/demo";
 import { useHydrated } from "@/lib/use-hydrated";
@@ -142,22 +144,66 @@ function RecapLoading() {
 
 function RecapExperience() {
   const [recap] = useState<Recap>(() => loadRecap() ?? buildDefaultRecap());
+  const [liveMe, setLiveMe] = useState<MeResponse | null>(null);
+  const [syncingLive, setSyncingLive] = useState(false);
   const [ideaIndex, setIdeaIndex] = useState(0);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const timeoutRef = useRef<number | null>(null);
 
+  const refreshLiveProfile = useCallback(async () => {
+    setSyncingLive(true);
+    try {
+      const me = await fetchMe();
+      if (me.authenticated) {
+        setLiveMe(me);
+      }
+      return me;
+    } finally {
+      setSyncingLive(false);
+    }
+  }, []);
+
   useEffect(() => {
+    let cancelled = false;
+    let retryId: number | null = null;
+    const isLiveRedirect = new URLSearchParams(window.location.search).get("live") === "1";
+
+    fetchMe()
+      .then((me) => {
+        if (cancelled || !me.authenticated) return;
+        setLiveMe(me);
+        const hasAnswers =
+          (me.profile?.hinge_answers?.length ?? 0) > 0 || (me.profile?.rating_answers?.length ?? 0) > 0;
+        if (isLiveRedirect && !hasAnswers) {
+          // Bolna's save_profile tool can finish a moment after local hangup; poll once shortly after.
+          retryId = window.setTimeout(() => {
+            if (!cancelled) void refreshLiveProfile();
+          }, 1800);
+        }
+      })
+      .catch(() => {
+        // Stay gracefully on session recap if unauthenticated or offline.
+      });
+
     return () => {
+      cancelled = true;
+      if (retryId !== null) window.clearTimeout(retryId);
       if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
     };
-  }, []);
+  }, [refreshLiveProfile]);
 
   const answers = useMemo(() => resolveAnswers(recap.answers), [recap]);
   const sharedReasons = useMemo(() => getSharedReasons(answers), [answers]);
   const ideas = useMemo(() => buildIdeaList(answers), [answers]);
 
-  const name = firstName(recap.profile.name);
-  const fullName = recap.profile.name.trim() || "You";
+  const liveProfile = liveMe?.authenticated ? liveMe.profile : null;
+  const liveHinge = Array.isArray(liveProfile?.hinge_answers) ? liveProfile.hinge_answers : [];
+  const liveRatings = Array.isArray(liveProfile?.rating_answers) ? liveProfile.rating_answers : [];
+  const hasLiveCallData = liveHinge.length > 0 || liveRatings.length > 0 || Boolean(liveProfile?.summary);
+
+  const displayFullName = liveProfile?.name?.trim() || recap.profile.name.trim() || "You";
+  const name = firstName(displayFullName);
+  const fullName = displayFullName;
   const idea = ideas[Math.min(ideaIndex, ideas.length - 1)];
   const sharedReasonIcons = [HeartIcon, StarIcon, SparkleIcon];
 
@@ -203,10 +249,11 @@ function RecapExperience() {
       <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-5 py-5 sm:px-8 sm:py-6">
         <Logo />
         <nav aria-label="Recap actions" className="flex items-center gap-2 sm:gap-3">
-          <span className="pill pill-soft hidden sm:inline-flex">
-            <HeartIcon size={12} className="text-berry" />
-            Date recap
-          </span>
+          {liveMe?.authenticated && (
+            <Link href="/profile" className="btn btn-ink btn-sm">
+              My profile
+            </Link>
+          )}
           <Link href="/" className="btn btn-line btn-sm">
             <ArrowLeftIcon size={16} />
             Home
@@ -252,6 +299,12 @@ function RecapExperience() {
                   {copyStatus === "copied" ? <CheckIcon size={19} /> : <MessageIcon size={19} />}
                   {copyStatus === "copied" ? "Recap copied" : "Copy your recap"}
                 </button>
+                {liveMe?.authenticated && (
+                  <Link href="/profile" className="btn btn-line-light btn-lg">
+                    View your profile
+                    <ArrowRightIcon size={18} />
+                  </Link>
+                )}
                 <Link href="/call" className="btn btn-line-light btn-lg">
                   <PhoneIcon size={18} />
                   Ring Mira again
@@ -383,31 +436,85 @@ function RecapExperience() {
               >
                 What Mira heard.
               </h2>
-              <span className="pill bg-cream">
-                <SparkleIcon size={12} className="text-berry" />
-                {CALL_QUESTIONS.length} of {CALL_QUESTIONS.length} answered
-              </span>
+              <div className="flex items-center gap-2">
+                {liveMe?.authenticated && (
+                  <button
+                    type="button"
+                    onClick={() => void refreshLiveProfile()}
+                    disabled={syncingLive}
+                    className="btn btn-line btn-sm"
+                  >
+                    <RefreshIcon size={14} className={syncingLive ? "animate-spin" : ""} />
+                    {syncingLive ? "Syncing…" : "Refresh"}
+                  </button>
+                )}
+                <span className="pill bg-cream">
+                  <SparkleIcon size={12} className="text-berry" />
+                  {hasLiveCallData
+                    ? `${liveHinge.length + liveRatings.length} saved`
+                    : `${CALL_QUESTIONS.length} of ${CALL_QUESTIONS.length} answered`}
+                </span>
+              </div>
             </div>
 
-            <dl className="mt-6 divide-y-2 divide-dashed divide-ink/10">
-              {CALL_QUESTIONS.map((question, index) => (
-                <div key={question.id} className="grid gap-1.5 py-4 first:pt-0 last:pb-0 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-5">
-                  <dt className="flex items-start gap-3">
-                    <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-cream font-display text-[11px] font-black text-ink/60">
-                      {index + 1}
-                    </span>
-                    <span className="font-display text-[1rem] font-extrabold leading-snug tracking-[-0.01em] text-ink">
-                      {QUESTION_LABELS[question.id]}
-                    </span>
-                  </dt>
-                  <dd className="pl-9 sm:pl-0">
-                    <span className="inline-flex rounded-full bg-cream px-3.5 py-2 text-[0.9rem] font-bold leading-tight text-ink/80">
-                      {answers[question.id]}
-                    </span>
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            {hasLiveCallData ? (
+              <div className="mt-6 space-y-5">
+                {liveProfile?.summary && (
+                  <p className="rounded-[1.4rem] bg-butter-soft p-4 font-display text-[1.05rem] font-bold leading-snug text-ink">
+                    “{liveProfile.summary}”
+                  </p>
+                )}
+                {liveHinge.length > 0 && (
+                  <dl className="divide-y-2 divide-dashed divide-ink/10">
+                    {liveHinge.map((item, index) => (
+                      <div key={`${item.question}-${index}`} className="py-3.5 first:pt-0 last:pb-0">
+                        <dt className="text-xs font-extrabold uppercase tracking-[0.08em] text-ink/55">
+                          {item.question}
+                        </dt>
+                        <dd className="mt-1.5 font-display text-[1.05rem] font-extrabold text-ink">
+                          “{item.answer}”
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {liveRatings.length > 0 && (
+                  <div className="space-y-2.5 pt-2">
+                    {liveRatings.map((item, index) => (
+                      <div
+                        key={`${item.prompt}-${index}`}
+                        className="flex items-center justify-between gap-3 rounded-[1.25rem] bg-cream px-4 py-3"
+                      >
+                        <span className="text-sm font-bold text-ink">{item.prompt}</span>
+                        <span className="shrink-0 rounded-full bg-ink px-2.5 py-1 font-display text-xs font-extrabold tabular-nums text-cream">
+                          {item.score} / 5
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <dl className="mt-6 divide-y-2 divide-dashed divide-ink/10">
+                {CALL_QUESTIONS.map((question, index) => (
+                  <div key={question.id} className="grid gap-1.5 py-4 first:pt-0 last:pb-0 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-5">
+                    <dt className="flex items-start gap-3">
+                      <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-cream font-display text-[11px] font-black text-ink/60">
+                        {index + 1}
+                      </span>
+                      <span className="font-display text-[1rem] font-extrabold leading-snug tracking-[-0.01em] text-ink">
+                        {QUESTION_LABELS[question.id]}
+                      </span>
+                    </dt>
+                    <dd className="pl-9 sm:pl-0">
+                      <span className="inline-flex rounded-full bg-cream px-3.5 py-2 text-[0.9rem] font-bold leading-tight text-ink/80">
+                        {answers[question.id]}
+                      </span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </section>
 
           <div className="flex flex-col gap-6">

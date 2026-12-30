@@ -1,4 +1,6 @@
 export type Profile = {
+  user_id?: string;
+  phone_number?: string;
   name: string;
   age: string;
   identity: string;
@@ -6,6 +8,48 @@ export type Profile = {
   interests: string[];
   intent: string;
 };
+
+export type HingeAnswer = {
+  question_id?: string;
+  question: string;
+  answer: string;
+};
+
+export type RatingAnswer = {
+  prompt: string;
+  score: number;
+  note?: string;
+};
+
+export type LiveProfileContent = {
+  name?: string;
+  age?: number | string;
+  identity?: string;
+  seeking?: string;
+  city?: string;
+  intent?: string;
+  interests?: string[];
+  hinge_answers?: HingeAnswer[];
+  rating_answers?: RatingAnswer[];
+  summary?: string;
+  updated_at?: string;
+};
+
+export type MeResponse = {
+  authenticated: boolean;
+  user_id: string | null;
+  phone_number: number | null;
+  created_at?: string;
+  profile: LiveProfileContent | null;
+};
+
+export async function fetchMe(signal?: AbortSignal): Promise<MeResponse> {
+  const response = await fetch("/api/me", { method: "GET", cache: "no-store", signal });
+  if (!response.ok) {
+    return { authenticated: false, user_id: null, phone_number: null, profile: null };
+  }
+  return (await response.json()) as MeResponse;
+}
 
 export type QuestionId = "evening" | "compliment" | "lookingFor" | "loveLanguage" | "firstDate";
 
@@ -156,6 +200,8 @@ export function loadProfile(): Profile {
     if (!raw) return DEMO_PROFILE;
     const parsed = JSON.parse(raw) as Partial<Profile>;
     return {
+      user_id: typeof parsed.user_id === "string" && parsed.user_id ? parsed.user_id : undefined,
+      phone_number: typeof parsed.phone_number === "string" && parsed.phone_number ? parsed.phone_number : undefined,
       name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name : DEMO_PROFILE.name,
       age: typeof parsed.age === "string" && parsed.age ? parsed.age : DEMO_PROFILE.age,
       identity: typeof parsed.identity === "string" && parsed.identity ? parsed.identity : DEMO_PROFILE.identity,

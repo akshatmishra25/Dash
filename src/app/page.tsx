@@ -12,6 +12,7 @@ import {
   UsersIcon,
   WaveIcon,
 } from "@/components/icons";
+import { HeaderAuthLink } from "@/components/header-auth";
 import { HeroCollage } from "@/components/landing-collage";
 import { Logo } from "@/components/logo";
 
@@ -52,10 +53,13 @@ export default function HomePage() {
               </a>
             ))}
           </nav>
-          <Link href="/signup" className="btn btn-ink min-h-11 px-5 text-[0.95rem] sm:min-h-12 sm:px-6 sm:text-base">
-            Start with a call
-            <ArrowRightIcon size={18} />
-          </Link>
+          <div className="flex items-center gap-2 sm:gap-3">
+            <HeaderAuthLink />
+            <Link href="/signup" className="btn btn-ink min-h-11 px-5 text-[0.95rem] sm:min-h-12 sm:px-6 sm:text-base">
+              Start with a call
+              <ArrowRightIcon size={18} />
+            </Link>
+          </div>
         </header>
 
         <div className="relative z-10 mx-auto grid w-full max-w-[86rem] items-center gap-12 px-5 pb-16 pt-6 sm:px-8 sm:pb-20 sm:pt-10 lg:grid-cols-[1.04fr_0.96fr] lg:gap-8 lg:px-10 lg:pb-24 lg:pt-12">

@@ -28,9 +28,16 @@ export type StoredProfileContent = {
   rating_answers?: RatingAnswer[];
   summary?: string;
   profile_doc?: string;
+  pin_hash?: string;
   updated_at?: string;
   [key: string]: unknown;
 };
+
+export function sanitizeProfileContent(content: StoredProfileContent): Omit<StoredProfileContent, "pin_hash"> {
+  const copy = { ...content };
+  delete copy.pin_hash;
+  return copy;
+}
 
 export type ProfileRow = {
   id: string;
@@ -52,6 +59,7 @@ export type SaveProfileInput = {
   hinge_answers?: HingeAnswer[];
   rating_answers?: RatingAnswer[];
   summary?: string;
+  pin_hash?: string;
 };
 
 export function cleanTemplateString(value: unknown): string | undefined {
@@ -201,6 +209,7 @@ export async function saveOrUpdateProfile(input: SaveProfileInput) {
     ...(input.intent ? { intent: input.intent } : {}),
     ...(input.interests && input.interests.length > 0 ? { interests: input.interests } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
+    ...(input.pin_hash ? { pin_hash: input.pin_hash } : {}),
     updated_at: new Date().toISOString(),
   };
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Avatar } from "@/components/avatars";
 import {
@@ -26,7 +27,9 @@ import {
   type Profile,
 } from "@/lib/demo";
 
-type Errors = Partial<Record<"name" | "age" | "identity" | "seeking" | "interests" | "intent" | "confirm", string>>;
+type Errors = Partial<
+  Record<"name" | "age" | "phone_number" | "pin" | "identity" | "seeking" | "interests" | "intent" | "confirm" | "submit", string>
+>;
 
 const REQUIRED_INTERESTS = 3;
 
@@ -46,6 +49,7 @@ const STEP_COPY = [
 ];
 
 const INITIAL_PROFILE: Profile = {
+  phone_number: "",
   name: "",
   age: "",
   identity: "",
@@ -58,13 +62,14 @@ export default function SignupPage() {
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [profile, setProfile] = useState<Profile>(INITIAL_PROFILE);
+  const [pin, setPin] = useState("");
   const [errors, setErrors] = useState<Errors>({});
+  const [accountExists, setAccountExists] = useState(false);
   const [agree18, setAgree18] = useState(false);
   const [agreeCall, setAgreeCall] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
-  const timeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (previousStep.current !== step) {
@@ -72,12 +77,6 @@ export default function SignupPage() {
       headingRef.current?.focus({ preventScroll: true });
     }
   }, [step]);
-
-  useEffect(() => {
-    return () => {
-      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-    };
-  }, []);
 
   function clearError(key: keyof Errors) {
     setErrors((current) => {
@@ -122,6 +121,13 @@ export default function SignupPage() {
       }
       if (!profile.identity) next.identity = "Pick the one that fits best.";
       if (!profile.seeking) next.seeking = "Let Mira know who you’d like to meet.";
+      const digits = (profile.phone_number ?? "").replace(/\D/g, "");
+      if (digits.length < 7 || digits.length > 15) {
+        next.phone_number = "Add your phone number so your profile saves across calls.";
+      }
+      if (!/^\d{4}$/.test(pin)) {
+        next.pin = "Pick a 4-digit passcode so you can log back in.";
+      }
     }
     if (currentStep === 1) {
       if (profile.interests.length !== REQUIRED_INTERESTS) {
@@ -138,7 +144,7 @@ export default function SignupPage() {
     return next;
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
     const found = validate(step);
@@ -147,15 +153,56 @@ export default function SignupPage() {
       return;
     }
     setErrors({});
+    setAccountExists(false);
     if (step < 2) {
       setStep((current) => current + 1);
       return;
     }
+
     setSubmitting(true);
-    saveProfile({ ...profile, name: profile.name.trim(), age: profile.age.trim() });
-    timeoutRef.current = window.setTimeout(() => {
+    const phoneDigits = (profile.phone_number ?? "").replace(/\D/g, "");
+    try {
+      const response = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phone_number: phoneDigits,
+          pin,
+          name: profile.name.trim(),
+          age: profile.age.trim(),
+          identity: profile.identity,
+          seeking: profile.seeking,
+          interests: profile.interests,
+          intent: profile.intent,
+        }),
+      });
+
+      const data = (await response.json()) as {
+        error?: string;
+        code?: string;
+        user_id?: string;
+        phone_number?: number | null;
+      };
+
+      if (!response.ok) {
+        setAccountExists(data.code === "account_exists");
+        setErrors({ submit: data.error ?? "Couldn’t save your profile right now." });
+        setSubmitting(false);
+        return;
+      }
+
+      saveProfile({
+        ...profile,
+        user_id: data.user_id,
+        phone_number: data.phone_number ? String(data.phone_number) : phoneDigits,
+        name: profile.name.trim(),
+        age: profile.age.trim(),
+      });
       router.push("/call");
-    }, 700);
+    } catch {
+      setErrors({ submit: "Network error while creating your profile. Try again." });
+      setSubmitting(false);
+    }
   }
 
   function goBack() {
@@ -180,10 +227,15 @@ export default function SignupPage() {
 
       <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-5 sm:px-8 sm:py-6">
         <Logo />
-        <span className="pill pill-soft hidden sm:inline-flex">
-          <PhoneIcon size={13} />
-          Browser call · no downloads
-        </span>
+        <div className="flex items-center gap-2 sm:gap-3">
+          <span className="pill pill-soft hidden sm:inline-flex">
+            <PhoneIcon size={13} />
+            Browser call · no downloads
+          </span>
+          <Link href="/login" className="btn btn-line btn-sm">
+            Log in
+          </Link>
+        </div>
       </header>
 
       <main className="relative z-10 mx-auto grid w-full max-w-6xl gap-6 px-5 pb-16 pt-2 sm:px-8 lg:grid-cols-[1.1fr_0.9fr] lg:items-start lg:gap-8">
@@ -273,6 +325,59 @@ export default function SignupPage() {
                       {errors.age && (
                         <p id="age-error" role="alert" className="field-error">
                           {errors.age}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+                    <div>
+                      <label htmlFor="phone_number" className="field-label">
+                        Phone number
+                      </label>
+                      <input
+                        id="phone_number"
+                        name="phone_number"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        placeholder="e.g. 9876543210"
+                        value={profile.phone_number ?? ""}
+                        onChange={(event) => setField("phone_number", event.target.value, "phone_number")}
+                        aria-invalid={Boolean(errors.phone_number)}
+                        aria-describedby={errors.phone_number ? "phone-error" : undefined}
+                        className="field-input tabular-nums"
+                      />
+                      {errors.phone_number && (
+                        <p id="phone-error" role="alert" className="field-error">
+                          {errors.phone_number}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="pin" className="field-label">
+                        4-digit passcode
+                      </label>
+                      <input
+                        id="pin"
+                        name="pin"
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={4}
+                        autoComplete="new-password"
+                        placeholder="••••"
+                        value={pin}
+                        onChange={(event) => {
+                          setPin(event.target.value.replace(/\D/g, ""));
+                          clearError("pin");
+                        }}
+                        aria-invalid={Boolean(errors.pin)}
+                        aria-describedby={errors.pin ? "pin-error" : undefined}
+                        className="field-input tabular-nums tracking-[0.25em]"
+                      />
+                      {errors.pin && (
+                        <p id="pin-error" role="alert" className="field-error">
+                          {errors.pin}
                         </p>
                       )}
                     </div>
@@ -470,6 +575,20 @@ export default function SignupPage() {
                     </p>
                   )}
 
+                  {errors.submit && (
+                    <div role="alert" className="rounded-[1.35rem] bg-blush-soft px-4 py-3 text-sm font-bold text-danger">
+                      <p>{errors.submit}</p>
+                      {accountExists && (
+                        <p className="mt-2">
+                          <Link href="/login?next=/call" className="text-link text-ink">
+                            Log in to your existing profile
+                            <ArrowRightIcon size={15} />
+                          </Link>
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div className="flex items-start gap-3 rounded-[1.5rem] bg-cream px-4 py-3.5">
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-mint text-ink">
                       <MicIcon size={17} />
@@ -585,6 +704,11 @@ function CallPass({ profile, ageIsValid }: { profile: Profile; ageIsValid: boole
               {name || "You"}
               {ageIsValid ? `, ${profile.age}` : ""}
             </dd>
+            {profile.phone_number?.trim() && (
+              <dd className="mt-0.5 text-xs font-semibold tabular-nums text-cream/70">
+                {profile.phone_number.replace(/\D/g, "")}
+              </dd>
+            )}
           </div>
           <div>
             <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-cream/55">Calling</dt>

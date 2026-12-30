@@ -29,11 +29,13 @@ import {
   DEMO_MATCH,
   ICEBREAKERS,
   MIRA_REACTIONS,
+  fetchMe,
   firstName,
   formatDuration,
   getSharedReasons,
   loadProfile,
   resolveAnswers,
+  saveProfile,
   saveRecap,
   type CallAnswers,
   type Profile,
@@ -47,6 +49,8 @@ const MATCH_SEARCH_MS = 2600;
 
 function buildBolnaUserData(profile: Profile): Record<string, unknown> {
   return {
+    ...(profile.user_id ? { user_id: profile.user_id } : {}),
+    ...(profile.phone_number ? { phone_number: profile.phone_number } : {}),
     name: firstName(profile.name),
     full_name: profile.name,
     age: profile.age,
@@ -89,7 +93,7 @@ function CallBootScreen() {
 function CallExperience() {
   const router = useRouter();
   const bolna = useBolnaCall();
-  const [profile] = useState<Profile>(() => loadProfile());
+  const [profile, setProfile] = useState<Profile>(() => loadProfile());
   const [initial] = useState(() => {
     const peekStage = readPeekStage();
     const startedAt = peekStage
@@ -97,8 +101,11 @@ function CallExperience() {
       : null;
     const elapsed = peekStage === "questions" ? 42 : peekStage === "matching" ? 96 : peekStage === "connected" ? 152 : 0;
     const completed = peekStage === "matching" || peekStage === "connected";
-    return { stage: peekStage ?? ("ringing" as Stage), startedAt, elapsed, completed };
+    return { stage: peekStage ?? ("ringing" as Stage), startedAt, elapsed, completed, isPeek: Boolean(peekStage) };
   });
+  const [authStatus, setAuthStatus] = useState<"checking" | "authenticated" | "unauthenticated">(
+    initial.isPeek ? "authenticated" : "checking",
+  );
   const [stage, setStage] = useState<Stage>(initial.stage);
   const [startedAt, setStartedAt] = useState<number | null>(initial.startedAt);
   const [declined, setDeclined] = useState(false);
@@ -117,6 +124,37 @@ function CallExperience() {
   const questionHeadingRef = useRef<HTMLHeadingElement>(null);
   const lastFocusedQuestion = useRef<number | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+
+  // Require an authenticated Dash! profile before entering a call (unless using ?peek= preview).
+  useEffect(() => {
+    if (initial.isPeek) return;
+    const controller = new AbortController();
+    fetchMe(controller.signal)
+      .then((me) => {
+        if (!me.authenticated || !me.profile) {
+          setAuthStatus("unauthenticated");
+          return;
+        }
+        const hydratedProfile: Profile = {
+          user_id: me.user_id ?? undefined,
+          phone_number: me.phone_number ? String(me.phone_number) : undefined,
+          name: me.profile.name ?? "",
+          age: me.profile.age !== undefined ? String(me.profile.age) : "",
+          identity: me.profile.identity ?? "",
+          seeking: me.profile.seeking ?? "",
+          interests: Array.isArray(me.profile.interests) ? me.profile.interests : [],
+          intent: me.profile.intent ?? "",
+        };
+        setProfile(hydratedProfile);
+        saveProfile(hydratedProfile);
+        setAuthStatus("authenticated");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setAuthStatus("unauthenticated");
+      });
+    return () => controller.abort();
+  }, [initial.isPeek]);
 
   const activeStartedAt = stage === "live" ? bolna.connectedAt : startedAt;
 
@@ -214,7 +252,7 @@ function CallExperience() {
       durationSeconds: duration,
       matchName: DEMO_MATCH.name,
     });
-    router.push("/recap");
+    router.push("/recap?live=1");
   }
 
   function saveAndOpenRecap() {
@@ -226,7 +264,7 @@ function CallExperience() {
       durationSeconds: duration,
       matchName: DEMO_MATCH.name,
     });
-    router.push("/recap");
+    router.push("/recap?live=1");
   }
 
   function switchToDemoFromLive() {
@@ -285,6 +323,65 @@ function CallExperience() {
     window.setTimeout(() => {
       setHearts((current) => current.filter((item) => item !== id));
     }, 1700);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Auth gate — must sign up or log in before starting a call           */
+  /* ------------------------------------------------------------------ */
+  if (authStatus === "checking") {
+    return <CallBootScreen />;
+  }
+
+  if (authStatus === "unauthenticated") {
+    return (
+      <main className="relative min-h-dvh overflow-hidden bg-blush">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          <div className="absolute -left-28 top-[22%] h-[24rem] w-[24rem] rounded-full bg-butter/60" />
+          <div className="absolute -right-24 -top-24 h-[26rem] w-[26rem] rounded-full bg-blush-soft/55" />
+        </div>
+
+        <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-5 py-5 sm:px-8 sm:py-6">
+          <Logo />
+          <Link href="/login?next=/call" className="btn btn-line btn-sm">
+            Log in
+          </Link>
+        </header>
+
+        <div className="relative z-10 mx-auto grid w-full max-w-6xl items-center gap-8 px-5 pb-16 pt-4 sm:px-8 lg:grid-cols-[1.05fr_0.95fr] lg:pt-10">
+          <div>
+            <h1 className="font-display text-[clamp(2.5rem,6vw,4.6rem)] font-black leading-[0.92] tracking-[-0.04em] text-ink">
+              Sign up first so Mira saves your answers.
+            </h1>
+            <p className="mt-4 max-w-[46ch] text-[1.02rem] font-semibold leading-relaxed text-ink/80 sm:text-xl">
+              Quick sign-up links your phone number to your Dash! profile — so everything you share on the call shows up
+              on your profile automatically.
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Link href="/signup" className="btn btn-ink btn-lg">
+                Sign up for a call
+                <ArrowRightIcon size={18} />
+              </Link>
+              <Link href="/login?next=/call" className="btn btn-line btn-lg">
+                Already signed up? Log in
+              </Link>
+            </div>
+          </div>
+
+          <div className="on-dark mx-auto w-full max-w-[400px] rounded-[2.5rem] bg-teal-deep p-6 text-cream shadow-lift sm:p-8">
+            <div className="flex items-center gap-3.5">
+              <Avatar kind="mira" size={64} className="ring-4 ring-cream/15" />
+              <div>
+                <p className="font-display text-2xl font-black leading-none text-cream">Mira</p>
+                <p className="mt-1 text-sm font-semibold text-cream/70">Your Dash! wingwoman</p>
+              </div>
+            </div>
+            <p className="mt-5 rounded-[1.4rem] bg-cream/10 p-4 font-display text-base font-bold leading-snug text-cream">
+              “Create your pass or log in first — that way I’ll already know who you are when I ring you.”
+            </p>
+          </div>
+        </div>
+      </main>
+    );
   }
 
   /* ------------------------------------------------------------------ */

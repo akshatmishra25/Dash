@@ -5,6 +5,7 @@ import {
   findProfileByPhone,
   isUuid,
   normalizePhoneNumber,
+  sanitizeProfileContent,
   verifyBearerSecret,
 } from "@/lib/profiles";
 
@@ -59,7 +60,7 @@ export async function POST(request: Request) {
       found: true,
       user_id: row.id,
       phone_number: row.phone_number,
-      profile: row.content,
+      profile: sanitizeProfileContent(row.content),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to look up profile";

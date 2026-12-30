@@ -136,7 +136,8 @@ export async function POST(request: Request) {
   }
 
   const data = parsedRecord.data;
-  const rawPhone = data.phone_number ?? data.phone;
+  const rawPhone =
+    data.phone_number ?? data.phone ?? data.phoneNumber ?? data.mobile ?? data.user_number;
   const cleanedPhone = typeof rawPhone === "string" ? cleanTemplateString(rawPhone) : (rawPhone as number | null | undefined);
 
   const rawAge = data.age;
