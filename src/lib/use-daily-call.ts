@@ -16,17 +16,45 @@ export function useDailyCall() {
   const [partnerOnline, setPartnerOnline] = useState(false);
   const [partnerMuted, setPartnerMuted] = useState(false);
   const [partnerName, setPartnerName] = useState<string | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const callRef = useRef<DailyCall | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
 
+  const ensurePrimaryAudioElement = useCallback(() => {
+    if (remoteAudioRef.current) return remoteAudioRef.current;
+    const audioEl = document.createElement("audio");
+    audioEl.autoplay = true;
+    audioEl.setAttribute("playsinline", "true");
+    audioEl.setAttribute("webkit-playsinline", "true");
+    document.body.appendChild(audioEl);
+    remoteAudioRef.current = audioEl;
+    return audioEl;
+  }, []);
+
   const clearAudioElements = useCallback(() => {
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.srcObject = null;
+    }
     for (const audioEl of audioElementsRef.current.values()) {
       audioEl.srcObject = null;
       audioEl.remove();
     }
     audioElementsRef.current.clear();
+    setAudioBlocked(false);
+  }, []);
+
+  const unlockAudio = useCallback(async () => {
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    try {
+      await audioEl.play();
+      setAudioBlocked(false);
+    } catch {
+      setAudioBlocked(true);
+    }
   }, []);
 
   const syncParticipants = useCallback((call: DailyCall) => {
@@ -48,6 +76,10 @@ export function useDailyCall() {
   useEffect(() => {
     return () => {
       clearAudioElements();
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.remove();
+        remoteAudioRef.current = null;
+      }
       const existing = callRef.current;
       callRef.current = null;
       if (existing) {
@@ -59,7 +91,12 @@ export function useDailyCall() {
   const joinRoom = useCallback(
     async ({ roomUrl, token }: { roomUrl: string; token: string }): Promise<boolean> => {
       setError(null);
+      setAudioBlocked(false);
       setStatus("joining");
+
+      // Pre-create and prime the audio element inside the user click gesture for mobile Safari/Chrome.
+      const primaryAudio = ensurePrimaryAudioElement();
+      primaryAudio.muted = false;
 
       try {
         if (callRef.current) {
@@ -99,6 +136,9 @@ export function useDailyCall() {
               audioElementsRef.current.delete(event.participant.session_id);
             }
           }
+          if (remoteAudioRef.current) {
+            remoteAudioRef.current.srcObject = null;
+          }
           syncParticipants(call);
         };
 
@@ -106,28 +146,20 @@ export function useDailyCall() {
           if (!event?.participant || event.participant.local) return;
           if (event.track.kind !== "audio") return;
 
-          const sessionId = event.participant.session_id;
-          let audioEl = audioElementsRef.current.get(sessionId);
-          if (!audioEl) {
-            audioEl = document.createElement("audio");
-            audioEl.autoplay = true;
-            audioEl.setAttribute("playsinline", "true");
-            document.body.appendChild(audioEl);
-            audioElementsRef.current.set(sessionId, audioEl);
-          }
+          const audioEl = ensurePrimaryAudioElement();
           audioEl.srcObject = new MediaStream([event.track]);
-          void audioEl.play().catch(() => {
-            // Browser may block autoplay until user interacts; joining happens on click gesture.
-          });
+          void audioEl
+            .play()
+            .then(() => setAudioBlocked(false))
+            .catch(() => setAudioBlocked(true));
         };
 
         const handleTrackStopped = (event: DailyEventObjectTrack | undefined) => {
           if (!event?.participant || event.participant.local) return;
           if (event.track.kind !== "audio") return;
 
-          const el = audioElementsRef.current.get(event.participant.session_id);
-          if (el) {
-            el.srcObject = null;
+          if (remoteAudioRef.current) {
+            remoteAudioRef.current.srcObject = null;
           }
         };
 
@@ -158,7 +190,7 @@ export function useDailyCall() {
         return false;
       }
     },
-    [clearAudioElements, syncParticipants],
+    [clearAudioElements, ensurePrimaryAudioElement, syncParticipants],
   );
 
   const leaveRoom = useCallback(async () => {
@@ -189,9 +221,11 @@ export function useDailyCall() {
     partnerOnline,
     partnerMuted,
     partnerName,
+    audioBlocked,
     error,
     joinRoom,
     leaveRoom,
     toggleMute,
+    unlockAudio,
   };
 }

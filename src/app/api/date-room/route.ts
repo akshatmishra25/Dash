@@ -79,6 +79,20 @@ async function ensureDailyRoom(apiKey: string, roomName: string): Promise<DailyR
 
   if (!createRes.ok) {
     const detail = await createRes.text().catch(() => "");
+    // Handle simultaneous join race: if the other phone just created the room, fetch and reuse it.
+    if (createRes.status === 400 && detail.toLowerCase().includes("already exists")) {
+      const retryRes = await fetch(`${DAILY_API_BASE}/rooms/${encodeURIComponent(roomName)}`, {
+        method: "GET",
+        headers,
+        cache: "no-store",
+      });
+      if (retryRes.ok) {
+        const retryRoom = (await retryRes.json()) as Partial<DailyRoomResponse>;
+        if (retryRoom.name && retryRoom.url) {
+          return { name: retryRoom.name, url: retryRoom.url };
+        }
+      }
+    }
     throw new Error(`Daily room creation failed (${createRes.status}): ${detail}`);
   }
 

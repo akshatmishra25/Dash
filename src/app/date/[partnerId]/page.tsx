@@ -450,6 +450,15 @@ function DateRoomExperience() {
                       ? "Connecting your microphone…"
                       : `Waiting for ${partner.name} to open this date from /profile.`}
                 </p>
+                {daily.audioBlocked && (
+                  <button
+                    type="button"
+                    onClick={() => void daily.unlockAudio()}
+                    className="btn btn-cream btn-sm mt-3"
+                  >
+                    Tap to turn on sound
+                  </button>
+                )}
                 {secondsLeft === 0 && daily.partnerOnline && (
                   <p className="mt-2 text-xs font-bold text-butter">
                     5 minutes are up — wrap up warmly whenever you’re ready!
