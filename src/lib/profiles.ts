@@ -16,6 +16,15 @@ export type RatingAnswer = {
   note?: string;
 };
 
+export type ActiveMatch = {
+  partner_id: string;
+  partner_name: string;
+  partner_age?: number | string | null;
+  partner_city?: string | null;
+  partner_summary?: string | null;
+  matched_at: string;
+};
+
 export type StoredProfileContent = {
   name?: string;
   age?: number | string;
@@ -29,6 +38,8 @@ export type StoredProfileContent = {
   summary?: string;
   profile_doc?: string;
   pin_hash?: string;
+  waiting_at?: string | null;
+  active_match?: ActiveMatch | null;
   updated_at?: string;
   [key: string]: unknown;
 };

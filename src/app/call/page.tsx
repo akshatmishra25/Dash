@@ -42,6 +42,7 @@ import {
 } from "@/lib/demo";
 import { useBolnaCall, describeBolnaError } from "@/lib/use-bolna-call";
 import { useHydrated } from "@/lib/use-hydrated";
+import type { ActiveMatch } from "@/lib/profiles";
 
 type Stage = "ringing" | "live" | "questions" | "matching" | "connected";
 
@@ -118,12 +119,16 @@ function CallExperience() {
   const [icebreakerIndex, setIcebreakerIndex] = useState(0);
   const [hearts, setHearts] = useState<number[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [liveHandshakeMatch, setLiveHandshakeMatch] = useState<ActiveMatch | null>(null);
+  const [liveWaitingForMatch, setLiveWaitingForMatch] = useState(false);
+  const [joiningDate, setJoiningDate] = useState(false);
 
   const heartIdRef = useRef(0);
   const toastTimeoutRef = useRef<number | null>(null);
   const questionHeadingRef = useRef<HTMLHeadingElement>(null);
   const lastFocusedQuestion = useRef<number | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const handoffStartedRef = useRef(false);
 
   // Require an authenticated Dash! profile before entering a call (unless using ?peek= preview).
   useEffect(() => {
@@ -166,6 +171,69 @@ function CallExperience() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [stage, activeStartedAt]);
+
+  // Poll live handshake status while on a Bolna call (or waiting after Call 1 finishes).
+  useEffect(() => {
+    if (stage !== "live" || liveHandshakeMatch) return;
+
+    let cancelled = false;
+    const checkStatus = async () => {
+      try {
+        const res = await fetch("/api/match/status", { method: "GET", cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          status: "idle" | "waiting" | "matched";
+          match?: ActiveMatch;
+        };
+        if (cancelled) return;
+        if (data.status === "matched" && data.match) {
+          setLiveWaitingForMatch(false);
+          setLiveHandshakeMatch(data.match);
+        } else if (data.status === "waiting") {
+          setLiveWaitingForMatch(true);
+        }
+      } catch {
+        // Ignore transient polling hiccups.
+      }
+    };
+
+    const id = window.setInterval(() => void checkStatus(), 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [stage, liveHandshakeMatch]);
+
+  // Smooth auto-handoff from Bolna (Mira) into the shared Daily.co audio room.
+  useEffect(() => {
+    if (!liveHandshakeMatch || handoffStartedRef.current) return;
+    handoffStartedRef.current = true;
+
+    const partnerName = liveHandshakeMatch.partner_name || "your match";
+    // If Bolna already ended, speak a quick local intro so Phone A also hears Mira's introduction.
+    if (bolna.state !== "active" && typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        const utterance = new SpeechSynthesisUtterance(
+          `I found ${partnerName} online right now! Connecting you two now.`,
+        );
+        utterance.rate = 1.02;
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Speech synthesis is optional.
+      }
+    }
+
+    const delayMs = bolna.state === "active" ? 3500 : 2200;
+    const timerId = window.setTimeout(() => {
+      void (async () => {
+        setJoiningDate(true);
+        await bolna.endCall();
+        router.push(`/date/${liveHandshakeMatch.partner_id}?autojoin=1`);
+      })();
+    }, delayMs);
+
+    return () => window.clearTimeout(timerId);
+  }, [liveHandshakeMatch, bolna, router]);
 
   // Keep the latest live transcript caption scrolled into view.
   useEffect(() => {
@@ -226,12 +294,46 @@ function CallExperience() {
   }
 
   function startLiveCall() {
+    handoffStartedRef.current = false;
+    setLiveHandshakeMatch(null);
+    setLiveWaitingForMatch(false);
+    setJoiningDate(false);
     setDeclined(false);
     setStartedAt(null);
     setElapsed(0);
     setStage("live");
+    // Clear any stale handshake before starting a fresh call with Mira.
+    void fetch("/api/match/status", { method: "DELETE" }).catch(() => undefined);
     // Invoked directly inside the click gesture so browser audio playback is allowed.
     void bolna.startCall(buildBolnaUserData(profile));
+  }
+
+  async function triggerLiveHandshake() {
+    try {
+      const res = await fetch("/api/match/status", { method: "POST" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        matched?: boolean;
+        waiting?: boolean;
+        match?: ActiveMatch;
+      };
+      if (data.matched && data.match) {
+        setLiveWaitingForMatch(false);
+        setLiveHandshakeMatch(data.match);
+      } else if (data.waiting) {
+        setLiveWaitingForMatch(true);
+      }
+    } catch {
+      // Ignore network error; polling keeps trying.
+    }
+  }
+
+  async function joinMatchedDateNow() {
+    if (!liveHandshakeMatch) return;
+    handoffStartedRef.current = true;
+    setJoiningDate(true);
+    await bolna.endCall();
+    router.push(`/date/${liveHandshakeMatch.partner_id}?autojoin=1`);
   }
 
   function acceptCall() {
@@ -670,7 +772,35 @@ function CallExperience() {
             aria-label="Call transcript and status"
             className="flex min-h-[26rem] flex-col rounded-[2.25rem] bg-paper p-5 text-ink shadow-candy sm:rounded-[2.5rem] sm:p-8"
           >
-            {bolna.error ? (
+            {liveHandshakeMatch ? (
+              <div className="my-auto py-4 text-center">
+                <span className="pill mx-auto bg-mint text-ink">
+                  <SparkleIcon size={13} className="text-berry" />
+                  Live match found
+                </span>
+                <h2 className="mt-4 font-display text-[clamp(1.9rem,3.6vw,2.6rem)] font-black leading-[1.02] tracking-[-0.03em] text-ink">
+                  Meet {liveHandshakeMatch.partner_name}
+                  {liveHandshakeMatch.partner_age ? `, ${liveHandshakeMatch.partner_age}` : ""}.
+                </h2>
+                <p className="mx-auto mt-3 max-w-[44ch] text-[0.98rem] font-semibold leading-relaxed text-ink/75">
+                  {liveHandshakeMatch.partner_summary
+                    ? `“${liveHandshakeMatch.partner_summary}”`
+                    : `Mira found ${liveHandshakeMatch.partner_name} online right now. Handing you both over to your private voice date…`}
+                </p>
+                <div className="mt-7 flex flex-wrap justify-center gap-3">
+                  <button
+                    type="button"
+                    disabled={joiningDate}
+                    onClick={() => void joinMatchedDateNow()}
+                    className="btn btn-ink btn-lg"
+                  >
+                    <PhoneIcon size={18} />
+                    {joiningDate ? "Connecting…" : `Join ${liveHandshakeMatch.partner_name} now`}
+                    <ArrowRightIcon size={18} />
+                  </button>
+                </div>
+              </div>
+            ) : bolna.error ? (
               <div className="my-auto py-4">
                 <span className="pill bg-blush-soft text-danger">
                   <PhoneOffIcon size={13} />
@@ -694,18 +824,36 @@ function CallExperience() {
               </div>
             ) : isRemoteEnded ? (
               <div className="my-auto py-4">
-                <span className="pill bg-mint text-ink">
-                  <CheckIcon size={13} />
-                  Call complete
+                <span className={`pill ${liveWaitingForMatch ? "bg-butter text-ink" : "bg-mint text-ink"}`}>
+                  {liveWaitingForMatch ? (
+                    <span className="h-2 w-2 animate-pulse-dot rounded-full bg-berry" />
+                  ) : (
+                    <CheckIcon size={13} />
+                  )}
+                  {liveWaitingForMatch ? "Waiting for a match online" : "Call complete"}
                 </span>
                 <h2 className="mt-4 font-display text-[clamp(1.8rem,3.4vw,2.4rem)] font-black leading-[1.02] tracking-[-0.03em] text-ink">
-                  Good chat, {name === "friend" ? "you" : name}.
+                  {liveWaitingForMatch
+                    ? "Hang tight — Mira’s scanning the line."
+                    : `Good chat, ${name === "friend" ? "you" : name}.`}
                 </h2>
                 <p className="mt-3 max-w-[46ch] text-[0.98rem] font-semibold leading-relaxed text-ink/75">
-                  Mira ended the call. Check out your recap or ring her again whenever you’re ready.
+                  {liveWaitingForMatch
+                    ? "Your profile is saved and you’re live in the queue. The second a compatible dater finishes their call, Mira will introduce you both and connect you automatically."
+                    : "Mira ended the call. Check out your recap, wait for a live match, or ring her again."}
                 </p>
                 <div className="mt-7 flex flex-wrap gap-3">
-                  <button type="button" onClick={saveAndOpenRecap} className="btn btn-ink btn-lg">
+                  {!liveWaitingForMatch && (
+                    <button type="button" onClick={() => void triggerLiveHandshake()} className="btn btn-ink btn-lg">
+                      <UsersIcon size={18} />
+                      Wait for a live match
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={saveAndOpenRecap}
+                    className={liveWaitingForMatch ? "btn btn-line btn-lg" : "btn btn-line btn-lg"}
+                  >
                     See your recap
                     <ArrowRightIcon size={18} />
                   </button>
@@ -782,6 +930,15 @@ function CallExperience() {
             >
               {bolna.muted ? <MicOffIcon size={18} /> : <MicIcon size={18} />}
               {bolna.muted ? "Unmute" : "Mute"}
+            </button>
+            <span className="h-6 w-px bg-ink/10" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => void triggerLiveHandshake()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-full px-3.5 font-display text-sm font-bold text-ink transition-colors hover:bg-butter-soft sm:px-4"
+            >
+              <UsersIcon size={17} className="text-berry" />
+              {liveWaitingForMatch ? "Waiting…" : "Find match"}
             </button>
             <span className="h-6 w-px bg-ink/10" aria-hidden="true" />
             <button type="button" onClick={endLiveCall} className="btn btn-danger btn-sm min-h-11 px-4 sm:px-5">

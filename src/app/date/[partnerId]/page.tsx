@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Avatar } from "@/components/avatars";
 import {
   ArrowLeftIcon,
@@ -69,7 +69,9 @@ function DateBootScreen() {
 function DateRoomExperience() {
   const router = useRouter();
   const params = useParams<{ partnerId: string }>();
+  const searchParams = useSearchParams();
   const partnerId = params?.partnerId ?? "";
+  const shouldAutoJoin = searchParams.get("autojoin") === "1";
 
   const daily = useDailyCall();
   const [room, setRoom] = useState<RoomPayload | null>(null);
@@ -83,6 +85,7 @@ function DateRoomExperience() {
 
   const heartIdRef = useRef(0);
   const toastTimeoutRef = useRef<number | null>(null);
+  const didAutoJoinRef = useRef(false);
 
   useEffect(() => {
     if (!partnerId) return;
@@ -124,6 +127,13 @@ function DateRoomExperience() {
       if (toastTimeoutRef.current !== null) window.clearTimeout(toastTimeoutRef.current);
     };
   }, [partnerId]);
+
+  // Auto-join Daily.co immediately after a live Mira handshake redirect (?autojoin=1).
+  useEffect(() => {
+    if (!shouldAutoJoin || loadState !== "ready" || !room || didAutoJoinRef.current) return;
+    didAutoJoinRef.current = true;
+    void daily.joinRoom({ roomUrl: room.room_url, token: room.token });
+  }, [shouldAutoJoin, loadState, room, daily]);
 
   // 5-minute countdown starts when both daters are connected in the room.
   useEffect(() => {
@@ -177,6 +187,7 @@ function DateRoomExperience() {
 
   async function handleEndDate() {
     await daily.leaveRoom();
+    await fetch("/api/match/status", { method: "DELETE" }).catch(() => undefined);
     router.push("/profile");
   }
 

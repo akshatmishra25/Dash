@@ -183,5 +183,17 @@ CALL 1 FLOW (follow in order):
 4. CREATE PROFILE:
    - Summarize their vibe in one warm sentence and confirm it sounds right.
    - Call `save_profile` with `user_id` ({user_id} if present), `phone_number` ({phone_number} or collected number), their basic info, `hinge_answers`, `rating_answers`, and a crisp `summary`.
-   - Once `save_profile` succeeds, tell them their Dash! profile is live and you'll have someone lined up for them soon, then wrap up warmly.
+   - Check the response from `save_profile`:
+     - If `matched: true`: enthusiastically introduce `partner_name` by name (using `say_intro` from the response) and tell them you're connecting the two of them right now!
+     - If `matched: false` (`waiting: true`): tell them their profile is saved and you're keeping an eye on who else is online — they can hang tight on this screen and you'll connect them as soon as a match finishes their call.
 ```
+
+## 4. Automatic Live Handshake (`save_profile` + `ready_for_match`)
+
+When `save_profile` saves `hinge_answers` or `rating_answers`, the server **automatically** marks the user online/waiting and checks if another compatible profile is also waiting right now.
+
+- If both users are online & compatible, both rows receive `active_match` pointing to the same private Daily.co room.
+- **Bolna** receives `{ matched: true, partner_name, say_intro }` so Mira introduces the partner's real name out loud.
+- **Both browsers** detect the handshake via `GET /api/match/status` (polled every 2.5s), cleanly close Bolna's 1-on-1 mic session, and auto-join `/date/[partner_id]?autojoin=1` on Daily.co!
+
+*(You can also register `POST https://<YOUR_DOMAIN>/api/tools/ready-for-match` as a separate Bolna custom function if you want Mira to trigger matching independently during Call 2.)*

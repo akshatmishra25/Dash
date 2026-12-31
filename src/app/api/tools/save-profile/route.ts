@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { setWaitingAndTryMatch } from "@/lib/handshake";
 import {
   cleanTemplateString,
+  findProfileById,
   saveOrUpdateProfile,
   verifyBearerSecret,
   type HingeAnswer,
@@ -166,12 +168,45 @@ export async function POST(request: Request) {
 
   try {
     const result = await saveOrUpdateProfile(payload);
+
+    // Auto-run the live online handshake once Call 1 answers are saved, so Mira can
+    // immediately introduce a compatible online match without needing an extra tool.
+    let handshake: Awaited<ReturnType<typeof setWaitingAndTryMatch>> | null = null;
+    if ((payload.hinge_answers?.length ?? 0) > 0 || (payload.rating_answers?.length ?? 0) > 0) {
+      try {
+        const freshRow = await findProfileById(result.user_id);
+        if (freshRow) {
+          handshake = await setWaitingAndTryMatch(freshRow);
+        }
+      } catch (handshakeError) {
+        console.warn("[save-profile] Auto-handshake skipped:", handshakeError);
+      }
+    }
+
     return Response.json({
       saved: true,
       user_id: result.user_id,
       phone_number: result.phone_number,
       indexed: result.indexed,
-      message: "Profile saved to Supabase and indexed for matching.",
+      ...(handshake?.matched
+        ? {
+            matched: true,
+            partner_id: handshake.match.partner_id,
+            partner_name: handshake.match.partner_name,
+            partner_summary: handshake.match.partner_summary ?? null,
+            say_intro: handshake.intro_line,
+            message: `Profile saved AND live match found! Tell the caller: "${handshake.intro_line}"`,
+          }
+        : handshake
+          ? {
+              matched: false,
+              waiting: true,
+              message:
+                "Profile saved! You are now in the live matching queue — tell the caller to hang tight for a moment while Mira checks who else is online.",
+            }
+          : {
+              message: "Profile saved to Supabase and indexed for matching.",
+            }),
     });
   } catch (error) {
     console.error("[save-profile] Failed:", error);
