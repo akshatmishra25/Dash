@@ -42,23 +42,26 @@ export interface Match {
 }
 
 // Cosine similarity search for the given profile, excluding the
-// querying user's own profile (top 5).
+// querying user's own profile (top 5 by default).
 export async function getMatches(
   profile: string,
+  options?: { topK?: number; limit?: number },
 ): Promise<Match[]> {
   const selfId = extractUserId(profile);
+  const topK = options?.topK ?? 6;
+  const limit = options?.limit ?? 5;
   const index = getIndex();
   const result = await index.documents.search({
     scoreBy: [
       { type: "embed", field: "chunk_text", query: profile },
     ],
-    topK: 6,
+    topK,
     includeFields: ["chunk_text"],
   });
-  // Exclude the querying user's own profile, keep at most 5 matches.
+  // Exclude the querying user's own profile, keep at most `limit` matches.
   return result.matches
     .filter((m) => m._id !== selfId)
-    .slice(0, 5)
+    .slice(0, limit)
     .map((m) => ({
       id: m._id,
       score: m._score,

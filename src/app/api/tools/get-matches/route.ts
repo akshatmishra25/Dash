@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { findCompatibleMatches } from "@/lib/matching";
 import {
+  cleanTemplateString,
   findProfileById,
   findProfileByPhone,
-  formatProfileDoc,
   isUuid,
   normalizePhoneNumber,
   searchPineconeMatches,
@@ -12,6 +13,9 @@ import {
 const getMatchesSchema = z.object({
   user_id: z.string().optional(),
   phone_number: z.union([z.string(), z.number()]).optional(),
+  phone: z.union([z.string(), z.number()]).optional(),
+  same_city_only: z.boolean().optional(),
+  max_age_gap: z.coerce.number().min(0).max(60).optional(),
   query: z.string().trim().optional(),
 });
 
@@ -35,39 +39,44 @@ export async function POST(request: Request) {
     );
   }
 
-  const { user_id, phone_number, query } = parsed.data;
-  const normalizedPhone = normalizePhoneNumber(phone_number);
+  const cleanedUserId = cleanTemplateString(parsed.data.user_id);
+  const rawPhone = parsed.data.phone_number ?? parsed.data.phone;
+  const cleanedPhone = typeof rawPhone === "string" ? cleanTemplateString(rawPhone) : rawPhone;
+  const normalizedPhone = normalizePhoneNumber(cleanedPhone);
+  const cleanedQuery = cleanTemplateString(parsed.data.query);
 
   try {
-    let selfId: string | null = user_id && isUuid(user_id) ? user_id : null;
-    let queryDoc = query ?? "";
-
-    if (!queryDoc) {
-      let row = null;
-      if (selfId) {
-        row = await findProfileById(selfId);
-      }
-      if (!row && normalizedPhone !== null) {
-        row = await findProfileByPhone(normalizedPhone);
-      }
-      if (!row) {
-        return Response.json({
-          count: 0,
-          matches: [],
-          message: "No profile found to match against yet.",
-        });
-      }
-      selfId = row.id;
-      queryDoc =
-        typeof row.content.profile_doc === "string" && row.content.profile_doc.trim()
-          ? row.content.profile_doc
-          : formatProfileDoc(row.id, row.phone_number, row.content);
+    let userRow = null;
+    if (cleanedUserId && isUuid(cleanedUserId)) {
+      userRow = await findProfileById(cleanedUserId);
+    }
+    if (!userRow && normalizedPhone !== null) {
+      userRow = await findProfileByPhone(normalizedPhone);
     }
 
-    const matches = await searchPineconeMatches(queryDoc);
+    if (userRow) {
+      const result = await findCompatibleMatches(userRow, {
+        sameCityOnly: parsed.data.same_city_only ?? true,
+        maxAgeGap: parsed.data.max_age_gap,
+        limit: 5,
+      });
+      return Response.json({
+        count: result.matches.length,
+        matches: result.matches,
+        has_more_in_other_cities: result.has_more_in_other_cities,
+        filters_applied: result.filters_applied,
+      });
+    }
+
+    if (cleanedQuery) {
+      const matches = await searchPineconeMatches(cleanedQuery);
+      return Response.json({ count: matches.length, matches });
+    }
+
     return Response.json({
-      count: matches.length,
-      matches,
+      count: 0,
+      matches: [],
+      message: "No profile found to match against yet.",
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to search matches";

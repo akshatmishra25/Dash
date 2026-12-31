@@ -12,15 +12,21 @@ import {
   RefreshIcon,
   SparkleIcon,
   StarIcon,
+  UsersIcon,
 } from "@/components/icons";
 import { Logo } from "@/components/logo";
 import { fetchMe, type MeResponse } from "@/lib/demo";
+import type { MatchCandidate, MatchResult } from "@/lib/matching";
 
 export default function ProfilePage() {
   const router = useRouter();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
+  const [matching, setMatching] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  const [sameCityOnly, setSameCityOnly] = useState(true);
 
   const loadProfileData = useCallback(
     async (isRefresh = false) => {
@@ -61,6 +67,29 @@ export default function ProfilePage() {
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/");
+  }
+
+  async function findMatches(cityOnly = sameCityOnly) {
+    setSameCityOnly(cityOnly);
+    setMatching(true);
+    setMatchError(null);
+    try {
+      const response = await fetch("/api/match/find", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ same_city_only: cityOnly, limit: 5 }),
+      });
+      const data = (await response.json()) as MatchResult & { error?: string };
+      if (!response.ok) {
+        setMatchError(data.error ?? "Couldn’t look up matches right now.");
+        return;
+      }
+      setMatchResult(data);
+    } catch {
+      setMatchError("Network error while looking for matches. Try again.");
+    } finally {
+      setMatching(false);
+    }
   }
 
   if (loading || !me?.profile) {
@@ -299,6 +328,158 @@ export default function ProfilePage() {
             </section>
           </div>
         )}
+
+        {/* Match finder preview (Milestone 1) */}
+        <section
+          aria-labelledby="matches-heading"
+          className="rounded-[2.25rem] bg-paper p-5 shadow-candy sm:rounded-[2.5rem] sm:p-8"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2
+                id="matches-heading"
+                className="font-display text-[clamp(1.75rem,3vw,2.25rem)] font-black leading-none tracking-[-0.03em] text-ink"
+              >
+                Who Mira thinks fits you.
+              </h2>
+              <p className="mt-2 max-w-[54ch] text-sm font-semibold leading-relaxed text-ink/65">
+                Filtered by mutual preferences, city, and age — then ranked by vibe similarity, 1–5 ratings, and
+                shared interests.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-full bg-cream p-1" role="group" aria-label="City filter">
+                <button
+                  type="button"
+                  onClick={() => void findMatches(true)}
+                  disabled={matching}
+                  className={`rounded-full px-3.5 py-1.5 font-display text-xs font-bold transition-colors ${
+                    sameCityOnly ? "bg-ink text-cream" : "text-ink/70 hover:text-ink"
+                  }`}
+                >
+                  Same city
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void findMatches(false)}
+                  disabled={matching}
+                  className={`rounded-full px-3.5 py-1.5 font-display text-xs font-bold transition-colors ${
+                    !sameCityOnly ? "bg-ink text-cream" : "text-ink/70 hover:text-ink"
+                  }`}
+                >
+                  Any city
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void findMatches(sameCityOnly)}
+                disabled={matching}
+                className="btn btn-ink btn-sm min-h-10 px-4"
+              >
+                {matching ? <RefreshIcon size={15} className="animate-spin" /> : <UsersIcon size={15} />}
+                {matching ? "Matching…" : matchResult ? "Refresh matches" : "Find matches"}
+              </button>
+            </div>
+          </div>
+
+          {matchError && (
+            <p role="alert" className="field-error mt-4">
+              {matchError}
+            </p>
+          )}
+
+          {matchResult && (
+            <div className="mt-6">
+              {matchResult.matches.length === 0 ? (
+                <div className="rounded-[1.75rem] bg-cream px-5 py-7 text-center">
+                  <p className="font-display text-lg font-extrabold text-ink">
+                    No compatible profiles found yet.
+                  </p>
+                  <p className="mx-auto mt-1.5 max-w-[46ch] text-sm font-semibold text-ink/65">
+                    Checked {matchResult.total_candidates_checked} other profile
+                    {matchResult.total_candidates_checked === 1 ? "" : "s"} in Supabase.
+                    {matchResult.has_more_in_other_cities
+                      ? " There are compatible profiles in other cities."
+                      : " Add another test profile to see hybrid scoring in action."}
+                  </p>
+                  {matchResult.has_more_in_other_cities && (
+                    <button
+                      type="button"
+                      onClick={() => void findMatches(false)}
+                      className="btn btn-ink btn-sm mt-4"
+                    >
+                      Check other cities
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <ul className="grid gap-4 md:grid-cols-2">
+                  {matchResult.matches.map((match: MatchCandidate, index: number) => (
+                    <li
+                      key={match.user_id}
+                      className={`rounded-[1.85rem] p-5 shadow-soft ${
+                        ["bg-mint/55", "bg-lavender-soft/65", "bg-blush-soft/60", "bg-butter-soft"][index % 4]
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="font-display text-[1.45rem] font-black leading-none tracking-[-0.02em] text-ink">
+                            {match.name}
+                            {match.age ? `, ${match.age}` : ""}
+                          </h3>
+                          <p className="mt-1.5 text-xs font-bold text-ink/65">
+                            {[match.city, match.identity, match.intent].filter(Boolean).join(" · ") || "Dash! dater"}
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-ink px-3 py-1 font-display text-xs font-extrabold tabular-nums text-cream">
+                          {match.score}% fit
+                        </span>
+                      </div>
+
+                      {match.summary && (
+                        <p className="mt-3.5 text-sm font-semibold leading-relaxed text-ink/85">
+                          “{match.summary}”
+                        </p>
+                      )}
+
+                      {match.reasons.length > 0 && (
+                        <div className="mt-3.5 flex flex-wrap gap-1.5">
+                          {match.reasons.map((reason) => (
+                            <span
+                              key={reason}
+                              className="rounded-full bg-paper/85 px-2.5 py-1 text-[11px] font-bold text-ink"
+                            >
+                              {reason}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {match.hinge_answers[0] && (
+                        <div className="mt-3.5 rounded-[1.25rem] bg-paper/80 px-3.5 py-2.5">
+                          <p className="text-[11px] font-bold text-ink/60">{match.hinge_answers[0].question}</p>
+                          <p className="mt-0.5 font-display text-sm font-extrabold text-ink">
+                            “{match.hinge_answers[0].answer}”
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="mt-3.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-bold tabular-nums text-ink/60">
+                        <span>Vibe: {match.breakdown.semantic !== null ? `${match.breakdown.semantic}%` : "—"}</span>
+                        <span>Ratings: {match.breakdown.ratings !== null ? `${match.breakdown.ratings}%` : "—"}</span>
+                        <span>
+                          Interests: {match.breakdown.interests !== null ? `${match.breakdown.interests}%` : "—"}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );
