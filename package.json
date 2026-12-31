@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@bolna/web-call": "^3.2.0",
+    "@daily-co/daily-js": "^0.96.0",
     "@modelcontextprotocol/server": "^2.6.0",
     "@pinecone-database/pinecone": "^10.1.0",
     "@supabase/ssr": "^0.12.7",

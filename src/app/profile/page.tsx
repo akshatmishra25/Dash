@@ -473,6 +473,14 @@ export default function ProfilePage() {
                           Interests: {match.breakdown.interests !== null ? `${match.breakdown.interests}%` : "—"}
                         </span>
                       </div>
+
+                      <div className="mt-4">
+                        <Link href={`/date/${match.user_id}`} className="btn btn-ink btn-sm w-full sm:w-auto">
+                          <PhoneIcon size={14} />
+                          Start voice date
+                          <ArrowRightIcon size={14} />
+                        </Link>
+                      </div>
                     </li>
                   ))}
                 </ul>

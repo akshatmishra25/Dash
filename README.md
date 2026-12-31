@@ -97,6 +97,14 @@ Browser-based voice calls with Mira are powered by [`@bolna/web-call`](https://w
 - When `BOLNA_API_KEY` / `BOLNA_AGENT_ID` are not set, `/call` stays in the simulated demo flow automatically.
 - For **Call 1 tool calling & system prompt setup** (saving profiles to Supabase + Pinecone via `/api/tools/*`), see [docs/bolna-call-1.md](docs/bolna-call-1.md).
 
+## Daily.co Live Date Rooms (Milestone 2)
+
+Two matched daters connect in a private, audio-only WebRTC room powered by [Daily.co](https://www.daily.co/) (`10,000` free participant mins/mo, no card required).
+
+- Set `DAILY_API_KEY` (from Daily Dashboard → Developers → API Keys) in `.env.local` and your production hosting env vars.
+- `POST /api/date-room` creates or reuses a deterministic private 2-person room (`dash-<hash>`) for the pair and returns a short-lived meeting token.
+- From `/profile`, both matched users click **Start voice date** (`/date/[partnerId]`) to drop straight into the same audio room with a 5-minute countdown timer and Mira's icebreakers.
+
 ### HTTP API equivalents
 
 Each MCP tool also has a plain HTTP route (POST with a JSON body). They require the `X-API-Key` header, set to the value of the `API_KEY_KEY` env var.
